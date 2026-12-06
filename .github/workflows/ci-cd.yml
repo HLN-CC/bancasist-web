@@ -1,0 +1,25 @@
+name: CI Pipeline BancAsist
+
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main, dev ]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+
+      - name: Lint PHP files
+        run: find . -name "*.php" -print0 | xargs -0 -n1 php -l
+
+      - name: Verify prepared statements in consulta_segura.php
+        run: grep -q "prepare(" 02_Seccion2_Contramedidas/D_DevOps/consulta_segura.php

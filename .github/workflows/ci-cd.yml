@@ -1,25 +1,57 @@
-name: CI Pipeline BancAsist
+name: CI-CD Incident D (SAST & SSH-SFTP Deploy)
 
 on:
-  push:
-    branches: [ main, dev ]
   pull_request:
-    branches: [ main, dev ]
+    branches: [ "main", "dev" ]
+  push:
+    branches: [ "main" ]
 
 jobs:
-  validate:
+  sast-and-lint:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: "8.3"
+          tools: composer
 
-      - name: Lint PHP files
-        run: find . -name "*.php" -print0 | xargs -0 -n1 php -l
+      - name: PHP Syntax Lint
+        run: find . -name "*.php" -not -path "./vendor/*" -print0 | xargs -0 -n1 php -l
 
-      - name: Verify prepared statements in consulta_segura.php
-        run: grep -q "prepare(" 02_Seccion2_Contramedidas/D_DevOps/consulta_segura.php
+      - name: Static security scan (detect raw SQL concatenation & FTP usage)
+        run: |
+          if grep -rnE '(\$conn->query|\$pdo->query|mysql_query).*\.\s*\$' 02_Seccion2_Contramedidas/D_DevOps/consulta_segura.php; then
+            echo "ERROR: Posible concatenacion SQL detectada en consulta_segura.php"
+            exit 1
+          fi
+          if grep -rnE '\b(ftp_connect|ftp_login|curl_setopt.*CURLOPT_FTP)\b' 02_Seccion2_Contramedidas/D_DevOps/consulta_segura.php; then
+            echo "ERROR: Uso de FTP inseguro detectado"
+            exit 1
+          fi
+          echo "SAST basico aprobado."
+
+  deploy-ssh-sftp:
+    needs: sast-and-lint
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Configure SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Deploy artifacts over SFTP (no FTP port 21)
+        run: |
+          sftp -i ~/.ssh/id_ed25519 -P "${{ secrets.DEPLOY_PORT }}" "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" << 'EOF'
+          put 02_Seccion2_Contramedidas/D_DevOps/consulta_segura.php /var/www/bancasist/consulta_segura.php
+          bye
+          EOF
